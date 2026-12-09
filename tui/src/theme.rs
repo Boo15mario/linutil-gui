@@ -33,7 +33,6 @@ impl Theme {
             Theme::Compatible => "> ",
         }
     }
-
 }
 
 impl Theme {
