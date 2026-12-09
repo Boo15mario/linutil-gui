@@ -74,7 +74,7 @@ copy_files() {
         return 1
     }
 
-    cp -r "$src"/* "$dest" || {
+    cp -R "$src"/* "$dest" || {
         printf "%b\n" "${RED}Failed to copy $desc files.${RC}"
         rm -rf "$tmp_dir"
         return 1
