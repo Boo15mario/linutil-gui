@@ -6,63 +6,72 @@ on:
 
 jobs:
   issueCommands:
-    # Skip this job if the comment was created/edited on a PR, and only act on
-    # comments from allowed maintainers.
-    if: >-
-      ${{ !github.event.issue.pull_request &&
-          contains(fromJSON('["ChrisTitusTech","afonsofrancof","Marterich","MyDrift-user","Real-MullaC","koibtw","lj3954","jeevithakannan2"]'),
-                   github.event.comment.user.login) }}
+    # Skip this job if the comment was created/edited on a PR
+    if: ${{ !github.event.issue.pull_request }}
     runs-on: ubuntu-latest
     permissions:
       issues: write
       pull-requests: none
       contents: read
 
-    # Untrusted input is only ever passed through environment variables, never
-    # interpolated into the scripts with ${{ }}.
-    env:
-      COMMENT_BODY: ${{ github.event.comment.body }}
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      GH_REPO: ${{ github.repository }}
-      ISSUE_NUMBER: ${{ github.event.issue.number }}
-
     steps:
-      - name: Close issue
-        if: contains(github.event.comment.body, '/close')
-        run: |
-          echo Closing the issue...
-          if [[ "$COMMENT_BODY" == *"not planned"* ]]; then
-            gh issue close "$ISSUE_NUMBER" --reason 'not planned'
-          else
-            gh issue close "$ISSUE_NUMBER"
-          fi
+      - name: Process slash command
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const allowedUsers = ["ChrisTitusTech", "og-mrk", "Marterich", "MyDrift-user", "Real-MullaC", "CodingWonders", "GabiNun2", "FluffyPunk"];
+            const commenter = context.payload.comment.user.login;
 
-      - name: Reopen issue
-        if: >-
-          !contains(github.event.comment.body, '/close') &&
-          (contains(github.event.comment.body, '/open') || contains(github.event.comment.body, '/reopen'))
-        run: |
-          echo Reopening the issue...
-          gh issue reopen "$ISSUE_NUMBER"
+            // Authorization check first - before any parsing of comment content
+            if (!allowedUsers.includes(commenter)) {
+              console.log(`User ${commenter} is not in the allowlist. Skipping.`);
+              return;
+            }
 
-      - name: Label issue
-        if: contains(github.event.comment.body, '/label')
-        run: |
-          LABEL_NAME=$(printf '%s\n' "$COMMENT_BODY" | awk -F'/label' '/\/label/ {gsub(/^[ \t]+|[ \t\r]+$/, "", $2); print $2; exit}')
-          if [[ -z "$LABEL_NAME" ]]; then
-            echo "No label name given."
-            exit 0
-          fi
-          echo "Labeling the issue with: $LABEL_NAME"
-          gh issue edit "$ISSUE_NUMBER" --add-label "$LABEL_NAME"
+            // Read comment body as data, never interpolated into shell
+            const body = context.payload.comment.body;
+            const issueNumber = context.issue.number;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
 
-      - name: Remove labels
-        if: contains(github.event.comment.body, '/unlabel')
-        run: |
-          UNLABEL_NAME=$(printf '%s\n' "$COMMENT_BODY" | awk -F'/unlabel' '/\/unlabel/ {gsub(/^[ \t]+|[ \t\r]+$/, "", $2); print $2; exit}')
-          if [[ -z "$UNLABEL_NAME" ]]; then
-            echo "No label name given."
-            exit 0
-          fi
-          echo "Removing label: $UNLABEL_NAME"
-          gh issue edit "$ISSUE_NUMBER" --remove-label "$UNLABEL_NAME"
+            // /label 'name'  or  /label name
+            const labelMatch = body.match(/\/label\s+'([^']+)'|\/label\s+(\S+?)(?:\s|$)/);
+            if (labelMatch) {
+              const labelName = (labelMatch[1] || labelMatch[2]).trim();
+              console.log(`Adding label: ${labelName}`);
+              await github.rest.issues.addLabels({
+                owner, repo, issue_number: issueNumber,
+                labels: [labelName],
+              });
+            }
+
+            // /unlabel 'name'  or  /unlabel name
+            const unlabelMatch = body.match(/\/unlabel\s+'([^']+)'|\/unlabel\s+(\S+?)(?:\s|$)/);
+            if (unlabelMatch) {
+              const labelName = (unlabelMatch[1] || unlabelMatch[2]).trim();
+              console.log(`Removing label: ${labelName}`);
+              await github.rest.issues.removeLabel({
+                owner, repo, issue_number: issueNumber,
+                name: labelName,
+              });
+            }
+
+            // /close  (optionally with 'not planned')
+            if (body.includes('/close')) {
+              const stateReason = body.includes('not planned') ? 'not_planned' : 'completed';
+              console.log(`Closing issue (reason: ${stateReason})`);
+              await github.rest.issues.update({
+                owner, repo, issue_number: issueNumber,
+                state: 'closed',
+                state_reason: stateReason,
+              });
+            }
+
+            // /open  or  /reopen
+            if (body.includes('/open') || body.includes('/reopen')) {
+              console.log('Reopening issue');
+              await github.rest.issues.update({
+                owner, repo, issue_number: issueNumber,
+                state: 'open',
+              });
+            }

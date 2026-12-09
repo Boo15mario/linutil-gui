@@ -31,10 +31,23 @@ task_list = "SI D"
 multi_select = false
 
 [[data.entries]]
+name = "DWM-Titus"
+description = "DWM is a dynamic window manager for X.\nIt manages windows in tiled, monocle and floating layouts.\nAll of the layouts can be applied dynamically, optimising the environment for the application in use and the task performed.\nThis command installs and configures DWM and a desktop manager.\nThe list of patches applied can be found in CTT's DWM repository\nhttps://github.com/ChrisTitusTech/dwm-titus"
+script = "arch/dwmtitus-setup.sh"
+task_list = "I PFM SS"
+
+[[data.entries]]
 name = "Hyprland JaKooLit"
 description = "Install JaKooLit's Hyprland configuration"
 script = "arch/hyprland-kool.sh"
 task_list = "I MP"
+multi_select = false
+
+[[data.entries]]
+name = "Install CachyOS Repository and Kernel"
+description = "To deliver a performance-optimized distribution, CachyOS recompiles Arch Linux packages specifically for the x86-64-v3, x86-64-v4, and Zen4+ architectures."
+script = "arch/cachyos-repos.sh"
+task_list = "I K RP"
 multi_select = false
 
 [[data.entries]]
@@ -68,10 +81,33 @@ task_list = "I MP"
 multi_select = false
 
 [[data.entries]]
+name = "Pacman Config"
+description = "Enables Color, ILoveCandy, ParallelDownloads, VerbosePkgLists, multilib in pacman.conf and sets MAKEFLAGS in makepkg.conf."
+script = "arch/pacman-config.sh"
+task_list = "PFM"
+
+[[data.entries]]
 name = "Paru AUR Helper"
 description = "Paru is your standard pacman wrapping AUR helper with lots of features and minimal interaction. To know more about AUR helpers visit: https://wiki.archlinux.org/title/AUR_helpers"
 script = "arch/paru-setup.sh"
 task_list = "I"
+
+[[data.entries]]
+name = "Snapper Snapshots"
+description = "Sets up Snapper with hourly Btrfs snapshots, snap-pac hooks, and GRUB boot menu entries."
+script = "arch/snapshot-setup.sh"
+task_list = "I PFM SS"
+
+[[data.entries.preconditions]]
+matches = true
+data = "command_exists"
+values = ["btrfs"]
+
+[[data.entries]]
+name = "System Maintenance"
+description = "Enables paccache.timer, removes orphan packages, and cleans system journals."
+script = "arch/system-maintenance.sh"
+task_list = "PFM RP"
 
 [[data.entries]]
 name = "Virtualization"
@@ -157,6 +193,7 @@ name = "RPM Fusion"
 description = "RPM Fusion provides software that the Fedora Project or Red Hat doesn't want to ship. That software is provided as precompiled RPMs for all current Fedora versions and current Red Hat Enterprise Linux or clones versions; you can use the RPM Fusion repositories with tools like yum and PackageKit. For more information visit: https://rpmfusion.org/"
 script = "fedora/rpm-fusion-setup.sh"
 task_list = "MP"
+multi_select = false
 
 [[data.entries]]
 name = "Upgrade to a New Fedora Release"
@@ -201,6 +238,18 @@ script = "compile-setup.sh"
 task_list = "I"
 
 [[data]]
+name = "Enable SSD TRIM"
+description = "Enable weekly SSD TRIM through systemd's fstrim.timer and run an initial trim. This is the recommended alternative to mounting with the continuous discard option. For more information visit: https://wiki.archlinux.org/title/Solid_state_drive#TRIM"
+script = "fstrim-setup.sh"
+task_list = "D I SS"
+multi_select = false
+
+[[data.preconditions]]
+matches = true
+data = "command_exists"
+values = [ "systemctl" ]
+
+[[data]]
 name = "Full System Cleanup"
 description = "This script is designed to remove unnecessary packages, clean old cache files, remove temporary files, and to empty the trash."
 script = "system-cleanup.sh"
@@ -215,10 +264,11 @@ task_list = "PFM"
 multi_select = false
 
 [[data]]
-name = "Gaming Dependencies"
-description = "This script is designed to handle the installation of gaming dependencies across different Linux distributions"
-script = "gaming-setup.sh"
-task_list = "I"
+name = "Full System Update (Topgrade)"
+description = "This command uses topgrade to update your system packages, configs, and more from various sources"
+script = "system-update-topgrade.sh"
+task_list = "PFM"
+multi_select = false
 
 [[data]]
 name = "Global Theme"
@@ -227,11 +277,10 @@ script = "global-theme.sh"
 task_list = "I PFM"
 
 [[data]]
-name = "GPU Driver"
-description = "Auto-detects your GPU and installs a recommended driver stack for your distro, with NixOS guidance."
-script = "gpu-driver.sh"
+name = "PipeWire Audio"
+description = "Installs PipeWire with WirePlumber session manager for audio (replaces PulseAudio)."
+script = "pipewire-setup.sh"
 task_list = "I"
-multi_select = false
 
 [[data]]
 name = "Remove Snaps"
@@ -244,3 +293,9 @@ name = "TTY Fonts"
 description = "This Script will set the default TTY font to Terminus size 32 Bold"
 script = "terminus-tty.sh"
 task_list = "I PFM"
+
+[[data]]
+name = "Zram Swap"
+description = "Configures compressed RAM swap via zram-generator with zstd algorithm."
+script = "zram-setup.sh"
+task_list = "PFM"

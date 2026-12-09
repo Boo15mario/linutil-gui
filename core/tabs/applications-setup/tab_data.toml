@@ -274,6 +274,12 @@ script = "browsers/brave.sh"
 task_list = "I"
 
 [[data.entries]]
+name = "Brave Origin"
+description = "Brave Origin is a minimalist version of Brave that strips out optional features like VPN, crypto wallet, Rewards, and Leo AI, keeping only core privacy protections and ad blocking."
+script = "browsers/brave-origin.sh"
+task_list = "I"
+
+[[data.entries]]
 name = "Chromium"
 description = "Chromium is an open-source web browser project started by Google, to provide the source code for the proprietary Google Chrome browser."
 script = "browsers/chromium.sh"
@@ -283,6 +289,12 @@ task_list = "I"
 name = "Google Chrome"
 description = "Google Chrome is a fast, secure, and free web browser, built for the modern web."
 script = "browsers/google-chrome.sh"
+task_list = "I"
+
+[[data.entries]]
+name = "Helium Browser"
+description = "Helium Browser is a free, privacy-focused and open-source chromium-based browser designed for enhanced security and a seamless browsing experience."
+script = "browsers/helium-browser.sh"
 task_list = "I"
 
 [[data.entries]]
@@ -346,34 +358,22 @@ script = "android-debloat.sh"
 task_list = "I"
 
 [[data]]
-name = "Auto CPU Frequency"
-description = "Automatic CPU speed & power optimizer.\nhttps://github.com/AdnanHodzic/auto-cpufreq"
-script = "auto-cpufreq.sh"
-task_list = "I SS"
-
-[[data]]
 name = "Bash Prompt"
 description = "The .bashrc file is a script that runs every time a new terminal session is started in Unix-like operating systems. It is used to configure the shell session, set up aliases, define functions, and more, making the terminal easier to use and more powerful. This command configures the key sections and functionalities defined in the .bashrc file from CTT's mybash repository. https://github.com/ChrisTitusTech/mybash"
 script = "mybash-setup.sh"
 task_list = "I FM"
 
 [[data]]
-name = "Bottles"
-description = "Bottles allows Windows software, like applications and games, to run on Linux. Bottles also provides tools to categorize, organize and optimize your applications."
-script = "bottles-setup.sh"
-task_list = "FI"
+name = "Dank Shell"
+description = "DankMaterialShell is a complete desktop shell for niri, Hyprland, MangoWC, Sway, labwc, Scroll, Miracle WM, and other Wayland compositors. It replaces waybar, swaylock, swayidle, mako, fuzzel, polkit, and everything else you'd normally stitch together to make a desktop"
+script = "dank-shell.sh"
+task_list = "I FM"
 
 [[data]]
 name = "Docker"
 description = "Docker is an open platform that uses OS-level virtualization to deliver software in packages called containers."
 script = "docker-setup.sh"
 task_list = "I SS"
-
-[[data]]
-name = "DWM-Titus"
-description = "DWM is a dynamic window manager for X.\nIt manages windows in tiled, monocle and floating layouts.\nAll of the layouts can be applied dynamically, optimising the environment for the application in use and the task performed.\nThis command installs and configures DWM and a desktop manager.\nThe list of patches applied can be found in CTT's DWM repository\nhttps://github.com/ChrisTitusTech/dwm-titus"
-script = "dwmtitus-setup.sh"
-task_list = "I PFM SS"
 
 [[data]]
 name = "Fastfetch"
@@ -428,6 +428,11 @@ data = "command_exists"
 values = ["linutil"]
 
 [[data]]
+name = "Noctalia Shell"
+description = "Noctalia is a native Wayland desktop shell for people who want a polished, configurable Linux desktop without stitching together a separate bar, launcher, notification daemon, lock screen, wallpaper tool, and settings UI."
+script = "noctalia-shell.sh"
+task_list = "I FM"
+[[data]]
 name = "Podman"
 description = "Podman is a daemon-less open platform that uses OS-level virtualization to deliver software in packages called containers."
 script = "podman-setup.sh"
@@ -446,17 +451,19 @@ script = "rofi-setup.sh"
 task_list = "I FM"
 
 [[data]]
-name = "Waydroid"
-description = "Waydroid is an emulator that allows you to run Android apps and games on Linux."
-script = "waydroid-setup.sh"
+name = "Shelly"
+description = "Shelly is a modern, visual, and intuitive interface for your Arch Linux system. Not just a wrapper, but a native ground-up experience."
+script = "shelly-setup.sh"
 task_list = "I SS"
+
 [[data.preconditions]]
 matches = true
-data = { environment = "XDG_SESSION_TYPE" }
-values = ["wayland", "Wayland"]
+data = "command_exists"
+values = ["pacman"]
 
 [[data]]
 name = "ZSH Prompt"
 description = "The Z shell is a Unix shell that can be used as an interactive login shell and as a command interpreter for shell scripting. Zsh is an extended Bourne shell with many improvements, including some features of Bash, ksh, and tcsh. This command installs ZSH prompt and provides basic configuration."
 script = "zsh-setup.sh"
 task_list = "I FM"
+

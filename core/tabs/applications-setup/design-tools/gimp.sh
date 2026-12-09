@@ -13,10 +13,8 @@ installGIMP() {
 	        	"$AUR_HELPER" -S --needed --noconfirm --cleanafter gimp
 	            ;;
 	        *)
-	        	if command_exists flatpak; then
-	            	"$ESCALATION_TOOL" flatpak install --noninteractive org.gimp.GIMP
-	            fi
-	            exit 1
+	        	checkFlatpak
+	            "$ESCALATION_TOOL" flatpak install --noninteractive org.gimp.GIMP
 	            ;;
 	    esac
 	else
@@ -36,7 +34,6 @@ uninstallGIMP() {
 	            ;;
 	        *)
 	            "$ESCALATION_TOOL" flatpak uninstall --noninteractive org.gimp.GIMP
-	            exit 1
 	            ;;
 	    esac
 	else
@@ -45,18 +42,8 @@ uninstallGIMP() {
 }
 
 main() {
-	printf "%b\n" "${YELLOW}Do you want to Install or Uninstall GIMP${RC}"
-    printf "%b\n" "1. ${YELLOW}Install${RC}"
-    printf "%b\n" "2. ${YELLOW}Uninstall${RC}"
-    printf "%b" "Enter your choice [1-2]: "
-    read -r CHOICE
-    case "$CHOICE" in
-        1) installGIMP ;;
-        2) uninstallGIMP ;;
-        *) printf "%b\n" "${RED}Invalid choice.${RC}" && exit 1 ;;
-    esac
+    installGIMP
 }
 
 checkEnv
-checkEscalationTool
 main

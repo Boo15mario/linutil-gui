@@ -2,6 +2,17 @@
 
 . ../common-script.sh
 
+install_extra() {
+    printf "%b\n" "${YELLOW}Installing the manpage...${RC}"
+    "$ESCALATION_TOOL" mkdir -p /usr/share/man/man1
+    # -f makes curl exit non-zero on HTTP errors so a 404/5xx body is not written
+    # as the manpage; -sSL keeps the curl quiet but shows the error if it fails.
+    curl -fsSL 'https://raw.githubusercontent.com/ChrisTitusTech/linutil/refs/heads/main/man/linutil.1' | "$ESCALATION_TOOL" tee '/usr/share/man/man1/linutil.1' > /dev/null
+    printf "%b\n" "${YELLOW}Creating a Desktop Entry...${RC}"
+    "$ESCALATION_TOOL" mkdir -p /usr/share/applications
+    curl -fsSL 'https://raw.githubusercontent.com/ChrisTitusTech/linutil/refs/heads/main/linutil.desktop' | "$ESCALATION_TOOL" tee /usr/share/applications/linutil.desktop > /dev/null
+}
+
 installLinutil() {
     printf "%b\n" "${YELLOW}Installing Linutil...${RC}"
     case "$PACKAGER" in
@@ -13,7 +24,8 @@ installLinutil() {
             printf "%b\n" "3. ${CYAN}linutil-git${RC}  (compiled from the latest commit)"
             printf "%b\n" "-----------------------------------------------------"
             printf "%b" "Enter your choice: "
-            read -r choice
+            choice=''
+            readMenuChoice choice
             case $choice in
                 1) "$AUR_HELPER" -S --needed --noconfirm linutil ;;
                 2) "$AUR_HELPER" -S --needed --noconfirm linutil-bin ;;
@@ -23,19 +35,18 @@ installLinutil() {
                     exit 1
                     ;;
             esac
-            printf "%b\n" "${GREEN}Installed successfully.${RC}"
             ;;
         zypper)
             "$ESCALATION_TOOL" "$PACKAGER" install linutil -y
-            printf "%b\n" "${GREEN}Installed successfully.${RC}"
             ;;
         *)
             printf "%b\n" "${RED}There are no official packages for your distro.${RC}"
             printf "%b" "${YELLOW}Do you want to install the crates.io package? (y/N): ${RC}"
-            read -r choice
+            choice=''
+            readMenuChoice choice
             case $choice in
                 y | Y)
-                    if ! command_exists cargo; then
+                    if ! command -v cargo > /dev/null 2>&1; then
                         printf "%b\n" "${YELLOW}Installing rustup...${RC}"
                         case "$PACKAGER" in
                             dnf)
@@ -52,11 +63,14 @@ installLinutil() {
                         esac
                     fi
                     rustup default stable
-                    # shellcheck disable=SC1091
-                    . "$HOME/.cargo/env"
+                    if [ -f "$HOME/.cargo/env" ]; then
+                        # shellcheck disable=SC1091
+                        . "$HOME/.cargo/env"
+                    else
+                        export PATH="$HOME/.cargo/bin:$PATH"
+                    fi
                     cargo install --force linutil_tui
-                    printf "%b\n" "${GREEN}Installed successfully.${RC}"
-                    installExtra
+                    install_extra
                     ;;
                 *) printf "%b\n" "${RED}Linutil not installed.${RC}" ;;
             esac
@@ -64,17 +78,5 @@ installLinutil() {
     esac
 }
 
-installExtra() {
-    printf "%b\n" "${YELLOW}Installing the manpage...${RC}"
-    "$ESCALATION_TOOL" mkdir -p /usr/share/man/man1
-    curl 'https://raw.githubusercontent.com/ChrisTitusTech/linutil/refs/heads/main/man/linutil.1' | "$ESCALATION_TOOL" tee '/usr/share/man/man1/linutil.1' > /dev/null
-    printf "%b\n" "${YELLOW}Creating a Desktop Entry...${RC}"
-    "$ESCALATION_TOOL" mkdir -p /usr/share/applications
-    curl 'https://raw.githubusercontent.com/ChrisTitusTech/linutil/refs/heads/main/linutil.desktop' | "$ESCALATION_TOOL" tee /usr/share/applications/linutil.desktop > /dev/null
-    printf "%b\n" "${GREEN}Done.${RC}"
-}
-
 checkEnv
-checkEscalationTool
-checkAURHelper
 installLinutil
