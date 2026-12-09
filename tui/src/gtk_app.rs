@@ -2,10 +2,10 @@ use crate::cli::Args;
 use crate::theme::Theme;
 #[cfg(feature = "tips")]
 use crate::tips;
-use gtk4 as gtk;
-use gtk::prelude::*;
 use gtk::glib::source::timeout_add_local;
 use gtk::glib::{ControlFlow, Propagation};
+use gtk::prelude::*;
+use gtk4 as gtk;
 use linutil_core::{Command, Config, ListNode, TabList};
 #[cfg(unix)]
 use nix::unistd::Uid;
@@ -96,7 +96,7 @@ fn build_ui(app: &gtk::Application, args: Rc<Args>) {
 
     let window = gtk::ApplicationWindow::builder()
         .application(app)
-        .title(&window_title())
+        .title(window_title())
         .default_width(1100)
         .default_height(720)
         .build();
@@ -349,7 +349,10 @@ fn build_ui(app: &gtk::Application, args: Rc<Args>) {
         let state = state_clone.borrow();
         let (desc, has_command) = describe_selection(&state, &list.selected_rows());
         run_button_clone.set_sensitive(has_command);
-        info_label_clone.set_text(desc.as_deref().unwrap_or("Select a command to view its description."));
+        info_label_clone.set_text(
+            desc.as_deref()
+                .unwrap_or("Select a command to view its description."),
+        );
     });
 
     let search_entry_clone = search_entry.clone();
@@ -384,12 +387,10 @@ fn build_ui(app: &gtk::Application, args: Rc<Args>) {
             back_button_clone.emit_clicked();
             return Propagation::Stop;
         }
-        if key.name().as_deref() == Some("Escape") {
-            if !search_entry_clone.text().is_empty() {
-                search_entry_clone.set_text("");
-                search_entry_clone.grab_focus();
-                return Propagation::Stop;
-            }
+        if key.name().as_deref() == Some("Escape") && !search_entry_clone.text().is_empty() {
+            search_entry_clone.set_text("");
+            search_entry_clone.grab_focus();
+            return Propagation::Stop;
         }
         Propagation::Proceed
     });
@@ -435,7 +436,9 @@ fn build_ui(app: &gtk::Application, args: Rc<Args>) {
     list_box.connect_row_activated(move |_, row| {
         let mut state = state_clone.borrow_mut();
         let idx = row.index() as usize;
-        let Some(entry) = state.entries.get(idx).cloned() else { return };
+        let Some(entry) = state.entries.get(idx).cloned() else {
+            return;
+        };
         if entry.is_up_dir {
             if state.visit_stack.len() > 1 {
                 state.visit_stack.pop();
@@ -488,10 +491,7 @@ fn build_ui(app: &gtk::Application, args: Rc<Args>) {
 }
 
 fn window_title() -> String {
-    format!(
-        "Linux Toolbox - {}",
-        env!("CARGO_PKG_VERSION")
-    )
+    format!("Linux Toolbox - {}", env!("CARGO_PKG_VERSION"))
 }
 
 fn refresh_list(
@@ -573,9 +573,13 @@ fn build_entries(state: &mut AppState) {
                 stack.extend(node.children().map(|child| child.id()));
             }
         }
-        state
-            .entries
-            .sort_by(|a, b| a.node.as_ref().unwrap().name.cmp(&b.node.as_ref().unwrap().name));
+        state.entries.sort_by(|a, b| {
+            a.node
+                .as_ref()
+                .unwrap()
+                .name
+                .cmp(&b.node.as_ref().unwrap().name)
+        });
     }
 }
 
@@ -583,7 +587,9 @@ fn format_entry(theme: Theme, multi_select: bool, entry: &ListEntry) -> String {
     if entry.is_up_dir {
         return ".. (Up)".to_string();
     }
-    let Some(node) = &entry.node else { return String::new() };
+    let Some(node) = &entry.node else {
+        return String::new();
+    };
     if entry.has_children {
         format!("{} {}", theme.dir_icon(), node.name)
     } else if multi_select && !node.multi_select {
@@ -608,17 +614,16 @@ fn path_label_text(state: &AppState) -> String {
     parts.join(" / ")
 }
 
-fn describe_selection(
-    state: &AppState,
-    rows: &[gtk::ListBoxRow],
-) -> (Option<String>, bool) {
+fn describe_selection(state: &AppState, rows: &[gtk::ListBoxRow]) -> (Option<String>, bool) {
     if rows.is_empty() {
         return (None, false);
     }
     let mut has_command = false;
     for row in rows {
         let idx = row.index() as usize;
-        let Some(entry) = state.entries.get(idx) else { continue };
+        let Some(entry) = state.entries.get(idx) else {
+            continue;
+        };
         if entry.is_up_dir || entry.has_children {
             continue;
         }
@@ -645,7 +650,9 @@ fn collect_selected_commands(
 
     for row in rows {
         let idx = row.index() as usize;
-        let Some(entry) = state.entries.get(idx) else { continue };
+        let Some(entry) = state.entries.get(idx) else {
+            continue;
+        };
         if entry.is_up_dir || entry.has_children {
             continue;
         }
@@ -979,7 +986,11 @@ impl CommandRunner {
                     script.push_str(prompt);
                     script.push('\n');
                 }
-                Command::LocalFile { executable, args, file } => {
+                Command::LocalFile {
+                    executable,
+                    args,
+                    file,
+                } => {
                     if let Some(parent) = file.parent() {
                         script.push_str(&format!("cd {}\n", parent.display()));
                     }
@@ -1017,7 +1028,7 @@ impl CommandRunner {
             let mut buf = [0u8; 8192];
             loop {
                 match reader.read(&mut buf) {
-                    Ok(size) if size == 0 => break,
+                    Ok(0) => break,
                     Ok(size) => {
                         let chunk = String::from_utf8_lossy(&buf[..size]).to_string();
                         let chunk = strip_ansi(&chunk);
@@ -1104,7 +1115,7 @@ fn strip_ansi(input: &str) -> String {
         if ch == '\u{1b}' {
             if chars.peek() == Some(&'[') {
                 chars.next();
-                while let Some(next) = chars.next() {
+                for next in chars.by_ref() {
                     if ('@'..='~').contains(&next) {
                         break;
                     }

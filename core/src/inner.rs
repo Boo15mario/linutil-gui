@@ -55,7 +55,7 @@ pub fn get_tabs(validate: bool) -> TabList {
             if validate {
                 filter_entries(&mut tab_data.data);
             }
-            if tab_data.name == "System Setup" {
+            if validate && tab_data.name == "System Setup" {
                 annotate_desktop_env_entries(&mut tab_data.data, &desktop_hint);
             }
             (tab_data, directory)
@@ -185,7 +185,11 @@ fn filter_entries(entries: &mut Vec<Entry>) {
 }
 
 fn current_desktop_label() -> String {
-    let vars = ["XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"];
+    let vars = [
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_DESKTOP",
+        "DESKTOP_SESSION",
+    ];
     for var in vars {
         if let Ok(value) = std::env::var(var) {
             let desktop = value.split(':').find(|part| !part.is_empty()).unwrap_or("");
@@ -199,19 +203,17 @@ fn current_desktop_label() -> String {
 
 fn annotate_desktop_env_entries(entries: &mut [Entry], desktop: &str) {
     for entry in entries {
-        if entry.name == "Install Desktop Environment"
-            || entry.name == "Uninstall Desktop Environment"
-        {
-            if !entry.description.contains("Detected desktop:") {
-                if entry.description.is_empty() {
-                    entry.description = format!("Detected desktop: {desktop}.");
-                } else {
-                    entry.description = format!(
-                        "{} Detected desktop: {}.",
-                        entry.description.trim_end(),
-                        desktop
-                    );
-                }
+        let is_desktop_entry = entry.name == "Install Desktop Environment"
+            || entry.name == "Uninstall Desktop Environment";
+        if is_desktop_entry && !entry.description.contains("Detected desktop:") {
+            if entry.description.is_empty() {
+                entry.description = format!("Detected desktop: {desktop}.");
+            } else {
+                entry.description = format!(
+                    "{} Detected desktop: {}.",
+                    entry.description.trim_end(),
+                    desktop
+                );
             }
         }
         if let EntryType::Entries(ref mut children) = entry.entry_type {
