@@ -10,10 +10,8 @@ installbsnes() {
 	        	"$AUR_HELPER" -S --needed --noconfirm --cleanafter bsnes-hd
 	            ;;
 	        *)
-	        	if command_exists flatpak; then
-	            	"$ESCALATION_TOOL" flatpak install --noninteractive dev.bsnes.bsnes
-	            fi
-	            exit 1
+	        	checkFlatpak
+	            "$ESCALATION_TOOL" flatpak install --noninteractive dev.bsnes.bsnes
 	            ;;
 	    esac
 	else
@@ -30,7 +28,6 @@ uninstallbsnes() {
 	            ;;
 	        *)
 	            "$ESCALATION_TOOL" flatpak uninstall --noninteractive dev.bsnes.bsnes
-	            exit 1
 	            ;;
 	    esac
 	else
@@ -39,18 +36,8 @@ uninstallbsnes() {
 }
 
 main() {
-	printf "%b\n" "${YELLOW}Do you want to Install or Uninstall bsnes${RC}"
-    printf "%b\n" "1. ${YELLOW}Install${RC}"
-    printf "%b\n" "2. ${YELLOW}Uninstall${RC}"
-    printf "%b" "Enter your choice [1-3]: "
-    read -r CHOICE
-    case "$CHOICE" in
-        1) installbsnes ;;
-        2) uninstallbsnes ;;
-        *) printf "%b\n" "${RED}Invalid choice.${RC}" && exit 1 ;;
-    esac
+    installbsnes
 }
 
 checkEnv
-checkEscalationTool
 main

@@ -10,10 +10,8 @@ installTenacity() {
 			    "$AUR_HELPER" -S --needed --noconfirm --cleanafter tenacity
 	            ;;
 	        *)
-	        	if command_exists flatpak; then
-	            	"$ESCALATION_TOOL" flatpak install --noninteractive org.tenacityaudio.Tenacity
-	            fi
-	            exit 1
+				checkFlatpak
+				"$ESCALATION_TOOL" flatpak install --noninteractive org.tenacityaudio.Tenacity
 	            ;;
 	    esac
 	else
@@ -30,7 +28,6 @@ uninstallTenacity() {
 	            ;;
 	        *)
 	            "$ESCALATION_TOOL" flatpak uninstall --noninteractive org.tenacityaudio.Tenacity
-	            exit 1
 	            ;;
 	    esac
 	else
@@ -39,18 +36,8 @@ uninstallTenacity() {
 }
 
 main() {
-	printf "%b\n" "${YELLOW}Do you want to Install or Uninstall Tenacity${RC}"
-    printf "%b\n" "1. ${YELLOW}Install${RC}"
-    printf "%b\n" "2. ${YELLOW}Uninstall${RC}"
-    printf "%b" "Enter your choice [1-2]: "
-    read -r CHOICE
-    case "$CHOICE" in
-        1) installTenacity ;;
-        2) uninstallTenacity ;;
-        *) printf "%b\n" "${RED}Invalid choice.${RC}" && exit 1 ;;
-    esac
+    installTenacity
 }
 
 checkEnv
-checkEscalationTool
 main

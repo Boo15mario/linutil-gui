@@ -13,10 +13,8 @@ installOlive() {
 	        	"$AUR_HELPER" -S --needed --noconfirm --cleanafter olive
 	        	;;
 	        *)
-	        	if command_exists flatpak; then
-	            	"$ESCALATION_TOOL" flatpak install --noninteractive org.olivevideoeditor.Olive
-	            fi
-	            exit 1
+	        	checkFlatpak
+	            "$ESCALATION_TOOL" flatpak install --noninteractive org.olivevideoeditor.Olive
 	            ;;
 	    esac
 	else
@@ -36,7 +34,6 @@ uninstallOlive() {
 	            ;;
 	        *)
 	            "$ESCALATION_TOOL" flatpak uninstall --noninteractive org.olivevideoeditor.Olive
-	            exit 1
 	            ;;
 	    esac
 	else
@@ -45,18 +42,8 @@ uninstallOlive() {
 }
 
 main() {
-	printf "%b\n" "${YELLOW}Do you want to Install or Uninstall Olive${RC}"
-    printf "%b\n" "1. ${YELLOW}Install${RC}"
-    printf "%b\n" "2. ${YELLOW}Uninstall${RC}"
-    printf "%b" "Enter your choice [1-2]: "
-    read -r CHOICE
-    case "$CHOICE" in
-        1) installOlive ;;
-        2) uninstallOlive ;;
-        *) printf "%b\n" "${RED}Invalid choice.${RC}" && exit 1 ;;
-    esac
+    installOlive
 }
 
 checkEnv
-checkEscalationTool
 main

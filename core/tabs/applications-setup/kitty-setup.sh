@@ -27,7 +27,7 @@ installKitty() {
 setupKittyConfig() {
     printf "%b\n" "${YELLOW}Copying Kitty configuration files...${RC}"
     if [ -d "${HOME}/.config/kitty" ] && [ ! -d "${HOME}/.config/kitty-bak" ]; then
-        cp -r "${HOME}/.config/kitty" "${HOME}/.config/kitty-bak"
+        cp -R "${HOME}/.config/kitty" "${HOME}/.config/kitty-bak"
     fi
     mkdir -p "${HOME}/.config/kitty/"
     curl -sSLo "${HOME}/.config/kitty/kitty.conf" https://github.com/ChrisTitusTech/dwm-titus/raw/main/config/kitty/kitty.conf
@@ -35,6 +35,5 @@ setupKittyConfig() {
 }
 
 checkEnv
-checkEscalationTool
 installKitty
 setupKittyConfig

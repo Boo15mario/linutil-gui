@@ -40,7 +40,7 @@ installFastfetch() {
 setupFastfetchConfig() {
     printf "%b\n" "${YELLOW}Copying Fastfetch config files...${RC}"
     if [ -d "${HOME}/.config/fastfetch" ] && [ ! -d "${HOME}/.config/fastfetch-bak" ]; then
-        cp -r "${HOME}/.config/fastfetch" "${HOME}/.config/fastfetch-bak"
+        cp -R "${HOME}/.config/fastfetch" "${HOME}/.config/fastfetch-bak"
     fi
     mkdir -p "${HOME}/.config/fastfetch/"
     curl -sSLo "${HOME}/.config/fastfetch/config.jsonc" https://raw.githubusercontent.com/ChrisTitusTech/mybash/main/config.jsonc
@@ -91,7 +91,6 @@ setupFastfetchShell() {
 }
 
 checkEnv
-checkEscalationTool
 installFastfetch
 setupFastfetchConfig
 setupFastfetchShell

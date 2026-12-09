@@ -13,10 +13,8 @@ installHandbrake() {
 			    "$AUR_HELPER" -S --needed --noconfirm --cleanafter handbrake
 	            ;;
 	        *)
-	        	if command_exists flatpak; then
-	            	"$ESCALATION_TOOL" flatpak install --noninteractive fr.handbrake.ghb
-	            fi
-	            exit 1
+	        	checkFlatpak
+	            "$ESCALATION_TOOL" flatpak install --noninteractive fr.handbrake.ghb
 	            ;;
 	    esac
 	else
@@ -36,7 +34,6 @@ uninstallHandbrake() {
 	            ;;
 	        *)
 	            "$ESCALATION_TOOL" flatpak uninstall --noninteractive fr.handbrake.ghb
-	            exit 1
 	            ;;
 	    esac
 	else
@@ -45,17 +42,7 @@ uninstallHandbrake() {
 }
 
 main() {
-	printf "%b\n" "${YELLOW}Do you want to Install or Uninstall Handbrake${RC}"
-    printf "%b\n" "1. ${YELLOW}Install${RC}"
-    printf "%b\n" "2. ${YELLOW}Uninstall${RC}"
-    printf "%b" "Enter your choice [1-2]: "
-    read -r CHOICE
-    case "$CHOICE" in
-        1) installHandbrake ;;
-        2) uninstallHandbrake ;;
-        *) printf "%b\n" "${RED}Invalid choice.${RC}" && exit 1 ;;
-    esac
+    installHandbrake
 }
 checkEnv
-checkEscalationTool
 main

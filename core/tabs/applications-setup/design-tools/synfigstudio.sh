@@ -13,10 +13,8 @@ installSynfigStudio() {
 			    "$AUR_HELPER" -S --needed --noconfirm --cleanafter synfigstudio
 	            ;;
 	        *)
-	        	if command_exists flatpak; then
-	            	"$ESCALATION_TOOL" flatpak install --noninteractive org.synfig.SynfigStudio
-	            fi
-	            exit 1
+	        	checkFlatpak
+	            "$ESCALATION_TOOL" flatpak install --noninteractive org.synfig.SynfigStudio
 	            ;;
 	    esac
 	else
@@ -36,7 +34,6 @@ uninstallSynfigStudio() {
 	            ;;
 	        *)
 	            "$ESCALATION_TOOL" flatpak uninstall --noninteractive org.synfig.SynfigStudio
-	            exit 1
 	            ;;
 	    esac
 	else
@@ -45,18 +42,8 @@ uninstallSynfigStudio() {
 }
 
 main() {
-	printf "%b\n" "${YELLOW}Do you want to Install or Uninstall Synfig Studio${RC}"
-    printf "%b\n" "1. ${YELLOW}Install${RC}"
-    printf "%b\n" "2. ${YELLOW}Uninstall${RC}"
-    printf "%b" "Enter your choice [1-2]: "
-    read -r CHOICE
-    case "$CHOICE" in
-        1) installSynfigStudio ;;
-        2) uninstallSynfigStudio ;;
-        *) printf "%b\n" "${RED}Invalid choice.${RC}" && exit 1 ;;
-    esac
+    installSynfigStudio
 }
 
 checkEnv
-checkEscalationTool
 main

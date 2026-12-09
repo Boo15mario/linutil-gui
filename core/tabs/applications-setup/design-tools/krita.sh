@@ -13,10 +13,8 @@ installKrita() {
 			    "$AUR_HELPER" -S --needed --noconfirm --cleanafter krita
 	            ;;
 	        *)
-	        	if command_exists flatpak; then
-	            	"$ESCALATION_TOOL" flatpak install --noninteractive org.kde.krita
-	            fi
-	            exit 1
+	        	checkFlatpak
+	            "$ESCALATION_TOOL" flatpak install --noninteractive org.kde.krita
 	            ;;
 	    esac
 	else
@@ -36,7 +34,6 @@ uninstallKrita() {
 	            ;;
 	        *)
 	            "$ESCALATION_TOOL" flatpak uninstall --noninteractive org.kde.krita
-	            exit 1
 	            ;;
 	    esac
 	else
@@ -45,18 +42,8 @@ uninstallKrita() {
 }
 
 main() {
-	printf "%b\n" "${YELLOW}Do you want to Install or Uninstall Krita${RC}"
-    printf "%b\n" "1. ${YELLOW}Install${RC}"
-    printf "%b\n" "2. ${YELLOW}Uninstall${RC}"
-    printf "%b" "Enter your choice [1-2]: "
-    read -r CHOICE
-    case "$CHOICE" in
-        1) installKrita ;;
-        2) uninstallKrita ;;
-        *) printf "%b\n" "${RED}Invalid choice.${RC}" && exit 1 ;;
-    esac
+    installKrita
 }
 
 checkEnv
-checkEscalationTool
 main

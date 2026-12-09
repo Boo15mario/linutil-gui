@@ -13,10 +13,8 @@ installArdour() {
 			    "$AUR_HELPER" -S --needed --noconfirm --cleanafter ardour
 	            ;;
 	        *)
-	        	if command_exists flatpak; then
-	            	"$ESCALATION_TOOL" flatpak install --noninteractive org.ardour.Ardour
-	            fi
-	            exit 1
+	        	checkFlatpak
+	            "$ESCALATION_TOOL" flatpak install --noninteractive org.ardour.Ardour
 	            ;;
 	    esac
 	else
@@ -36,7 +34,6 @@ uninstallArdour() {
 	            ;;
 	        *)
 	            "$ESCALATION_TOOL" flatpak uninstall --noninteractive org.ardour.Ardour
-	            exit 1
 	            ;;
 	    esac
 	else
@@ -45,18 +42,8 @@ uninstallArdour() {
 }
 
 main() {
-	printf "%b\n" "${YELLOW}Do you want to Install or Uninstall Ardour${RC}"
-    printf "%b\n" "1. ${YELLOW}Install${RC}"
-    printf "%b\n" "2. ${YELLOW}Uninstall${RC}"
-    printf "%b" "Enter your choice [1-2]: "
-    read -r CHOICE
-    case "$CHOICE" in
-        1) installArdour ;;
-        2) uninstallArdour ;;
-        *) printf "%b\n" "${RED}Invalid choice.${RC}" && exit 1 ;;
-    esac
+    installArdour
 }
 
 checkEnv
-checkEscalationTool
 main

@@ -8,12 +8,32 @@ YELLOW='\033[33m'
 CYAN='\033[36m'
 GREEN='\033[32m'
 
+# Tell the TUI precisely when a script is waiting for a menu selection.
+# Outside Linutil this behaves like ordinary read -r, with no control output.
+readMenuChoice() {
+    if [ "${LINUTIL_MENU_PROTOCOL:-}" = "1" ]; then
+        printf '\033]777;linutil;menu\007'
+    fi
+    linutil_menu_status=0
+    read -r "$1" || linutil_menu_status=$?
+    if [ "${LINUTIL_MENU_PROTOCOL:-}" = "1" ]; then
+        printf '\033]777;linutil;running\007'
+    fi
+    return "$linutil_menu_status"
+}
+
 command_exists() {
 for cmd in "$@"; do
     export PATH="$HOME/.local/share/flatpak/exports/bin:/var/lib/flatpak/exports/bin:$PATH"
     command -v "$cmd" >/dev/null 2>&1 || return 1
 done
 return 0
+}
+
+# Exit for a choice that is not on the menu. linutil shows "Invalid!" for
+# this status, so the script prints nothing itself.
+invalidChoice() {
+    exit 64
 }
 
 checkFlatpak() {
@@ -72,8 +92,15 @@ checkAURHelper() {
 
             printf "%b\n" "${YELLOW}Installing yay as AUR helper...${RC}"
             "$ESCALATION_TOOL" "$PACKAGER" -S --needed --noconfirm base-devel git
-            cd /opt && "$ESCALATION_TOOL" git clone https://aur.archlinux.org/yay-bin.git && "$ESCALATION_TOOL" chown -R "$USER":"$USER" ./yay-bin
-            cd yay-bin && makepkg --noconfirm -si
+            TMP_BUILD_DIR=$(mktemp -d)
+            trap 'rm -rf "$TMP_BUILD_DIR"' 0
+            git clone https://aur.archlinux.org/yay-bin.git "$TMP_BUILD_DIR/yay-bin"
+            (
+                cd "$TMP_BUILD_DIR/yay-bin"
+                makepkg --noconfirm -si
+            )
+            rm -rf "$TMP_BUILD_DIR"
+            trap - 0
 
             if command_exists yay; then
                 AUR_HELPER="yay"
@@ -90,7 +117,11 @@ checkEscalationTool() {
     ## Check for escalation tools.
     if [ -z "$ESCALATION_TOOL_CHECKED" ]; then
         if [ "$(id -u)" = "0" ]; then
-            ESCALATION_TOOL="eval"
+            # `env` runs the given command with the current environment without
+            # re-tokenizing its arguments, unlike `eval` which would re-parse
+            # quoting/globs and enable injection on paths containing spaces or
+            # shell metacharacters.
+            ESCALATION_TOOL="env"
             ESCALATION_TOOL_CHECKED=true
             printf "%b\n" "${CYAN}Running as root, no escalation needed${RC}"
             return 0
@@ -148,16 +179,21 @@ checkPackageManager() {
 checkSuperUser() {
     ## Check SuperUser Group
     SUPERUSERGROUP='wheel sudo root'
+    USER_GROUPS=$(id -nG)
     for sug in ${SUPERUSERGROUP}; do
-        if groups | grep -q "${sug}"; then
-            SUGROUP=${sug}
-            printf "%b\n" "${CYAN}Super user group ${SUGROUP}${RC}"
-            break
-        fi
+        # Match whole-word group names; unanchored grep would match e.g.
+        # `wheelchair`, `rooted`, or `sudoers` as the privileged group.
+        case " ${USER_GROUPS} " in
+            *" ${sug} "*)
+                SUGROUP=${sug}
+                printf "%b\n" "${CYAN}Super user group ${SUGROUP}${RC}"
+                break
+                ;;
+        esac
     done
 
-    ## Check if member of the sudo group.
-    if ! groups | grep -q "${SUGROUP}"; then
+    ## Fail fast if not a member of any super-user group.
+    if [ -z "$SUGROUP" ]; then
         printf "%b\n" "${RED}You need to be a member of the sudo group to run me!${RC}"
         exit 1
     fi
