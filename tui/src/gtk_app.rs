@@ -4,21 +4,25 @@ use crate::theme::Theme;
 use crate::tips;
 use gtk::glib::source::timeout_add_local;
 use gtk::glib::{ControlFlow, Propagation};
-use gtk::prelude::*;
 use gtk4 as gtk;
 use linutil_core::{Command, Config, ListNode, TabList};
 #[cfg(unix)]
-use nix::unistd::Uid;
-use portable_pty::{ChildKiller, CommandBuilder, MasterPty, NativePtySystem, PtySize, PtySystem};
+use nix::{
+    sys::signal::{kill, killpg, Signal},
+    unistd::{Pid, Uid},
+};
+use portable_pty::{CommandBuilder, MasterPty, NativePtySystem, PtySize, PtySystem};
 use std::{
     cell::RefCell,
     io::{Read, Write},
+    os::unix::fs::OpenOptionsExt,
     rc::Rc,
     sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
 use time::{macros::format_description, OffsetDateTime};
+use vte4::prelude::*;
 
 const APP_ID: &str = "com.christitustech.linutil";
 const ROOT_WARNING: &str = "WARNING: You are running this utility as root!\n\
@@ -47,11 +51,15 @@ struct ListEntry {
 }
 
 struct CommandRunner {
-    output: Arc<Mutex<String>>,
+    /// Raw bytes from the PTY, kept whole for the log.
+    output: Arc<Mutex<Vec<u8>>>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    child_killer: Arc<Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>>,
-    finished: Arc<Mutex<Option<bool>>>,
-    _pty_master: Box<dyn MasterPty + Send>,
+    /// The shell's PID, which is also its process group ID.
+    pid: Option<i32>,
+    stop_requests: u8,
+    exit_code: Arc<Mutex<Option<u32>>>,
+    pty_master: Box<dyn MasterPty + Send>,
+    pty_size: (u16, u16),
 }
 
 pub fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
@@ -62,7 +70,8 @@ pub fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         build_ui(app, args.clone());
     });
 
-    app.run();
+    // clap already parsed the arguments; GTK would reject them as unknown options.
+    app.run_with_args::<&str>(&[]);
     Ok(())
 }
 
@@ -807,6 +816,11 @@ fn show_info_dialog(parent: &gtk::Window, title: &str, message: &str) {
     dialog.show();
 }
 
+/// How often the command window pulls new output into the terminal.
+const OUTPUT_TICK: Duration = Duration::from_millis(30);
+/// Ticks to keep draining output after the command exits, so its last lines are not lost.
+const DRAIN_TICKS: u8 = 10;
+
 fn open_command_window(app: &gtk::Application, commands: Vec<Rc<ListNode>>) {
     let window = gtk::ApplicationWindow::builder()
         .application(app)
@@ -833,7 +847,9 @@ fn open_command_window(app: &gtk::Application, commands: Vec<Rc<ListNode>>) {
     let close_button = gtk::Button::with_label("Close");
     stop_button.update_property(&[
         gtk::accessible::Property::Label("Stop"),
-        gtk::accessible::Property::Description("Stop the running command."),
+        gtk::accessible::Property::Description(
+            "Stop the running command and everything it started. Press again to force it.",
+        ),
     ]);
     save_button.update_property(&[
         gtk::accessible::Property::Label("Save log"),
@@ -845,18 +861,23 @@ fn open_command_window(app: &gtk::Application, commands: Vec<Rc<ListNode>>) {
     status_box.append(&save_button);
     status_box.append(&close_button);
 
-    let output_view = gtk::TextView::new();
-    output_view.set_monospace(true);
-    output_view.set_editable(false);
-    output_view.update_property(&[
+    let terminal = vte4::Terminal::new();
+    terminal.set_hexpand(true);
+    terminal.set_vexpand(true);
+    terminal.set_scrollback_lines(10_000);
+    terminal.set_scroll_on_output(true);
+    terminal.set_scroll_on_keystroke(true);
+    terminal.update_property(&[
         gtk::accessible::Property::Label("Command output"),
-        gtk::accessible::Property::Description("Live output from the command."),
+        gtk::accessible::Property::Description(
+            "Terminal running the command. Type here to answer its prompts.",
+        ),
     ]);
     let output_scroll = gtk::ScrolledWindow::new();
-    output_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    output_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     output_scroll.set_hexpand(true);
     output_scroll.set_vexpand(true);
-    output_scroll.set_child(Some(&output_view));
+    output_scroll.set_child(Some(&terminal));
 
     let input_entry = gtk::Entry::new();
     input_entry.set_placeholder_text(Some("Type input for the command and press Enter"));
@@ -873,43 +894,83 @@ fn open_command_window(app: &gtk::Application, commands: Vec<Rc<ListNode>>) {
     root_box.append(&input_entry);
     window.set_child(Some(&root_box));
 
-    let output_buffer = output_view.buffer();
-    let runner = Rc::new(RefCell::new(CommandRunner::spawn(&commands)));
+    let runner = match CommandRunner::spawn(&commands) {
+        Ok(runner) => Rc::new(RefCell::new(runner)),
+        Err(err) => {
+            status_label.set_text(&format!("Failed to start the command: {err}"));
+            stop_button.set_sensitive(false);
+            input_entry.set_sensitive(false);
+            terminal.set_input_enabled(false);
+            let window_clone = window.clone();
+            close_button.connect_clicked(move |_| window_clone.close());
+            window.show();
+            return;
+        }
+    };
+
+    // Keystrokes typed into the terminal go straight to the command.
+    let runner_clone = runner.clone();
+    terminal.connect_commit(move |_, text, _| runner_clone.borrow().send_input(text));
+
     let last_len = Rc::new(RefCell::new(0usize));
-    let output_buffer_clone = output_buffer.clone();
-    let output_view_clone = output_view.clone();
+    let drain_ticks = Rc::new(RefCell::new(None::<u8>));
+    let terminal_clone = terminal.clone();
     let status_label_clone = status_label.clone();
     let stop_button_clone = stop_button.clone();
     let input_entry_clone = input_entry.clone();
     let runner_clone = runner.clone();
-    let last_len_clone = last_len.clone();
-    timeout_add_local(Duration::from_millis(50), move || {
-        let mut offset = last_len_clone.borrow_mut();
-        let chunk = runner_clone.borrow().read_output_since(&mut offset);
+    timeout_add_local(OUTPUT_TICK, move || {
+        let cols = terminal_clone.column_count();
+        let rows = terminal_clone.row_count();
+        runner_clone.borrow_mut().resize(cols, rows);
+
+        let chunk = runner_clone
+            .borrow()
+            .read_output_since(&mut last_len.borrow_mut());
         if !chunk.is_empty() {
-            let mut end = output_buffer_clone.end_iter();
-            output_buffer_clone.insert(&mut end, &chunk);
-            let mut end = output_buffer_clone.end_iter();
-            output_view_clone.scroll_to_iter(&mut end, 0.0, false, 0.0, 0.0);
+            terminal_clone.feed(&chunk);
         }
 
-        if let Some(success) = runner_clone.borrow().finished() {
-            if success {
-                status_label_clone.set_text("Finished successfully.");
+        let mut drain = drain_ticks.borrow_mut();
+        if let Some(remaining) = drain.as_mut() {
+            *remaining = remaining.saturating_sub(1);
+            return if *remaining == 0 {
+                ControlFlow::Break
             } else {
-                status_label_clone.set_text("Finished with errors.");
-            }
+                ControlFlow::Continue
+            };
+        }
+
+        let runner = runner_clone.borrow();
+        if let Some(code) = runner.exit_code() {
+            let text = if runner.stop_requested() {
+                "Stopped.".to_string()
+            } else if code == 0 {
+                "Finished successfully.".to_string()
+            } else {
+                format!("Finished with errors (exit code {code}).")
+            };
+            status_label_clone.set_text(&text);
             stop_button_clone.set_sensitive(false);
             input_entry_clone.set_sensitive(false);
-            return ControlFlow::Break;
+            terminal_clone.set_input_enabled(false);
+            *drain = Some(DRAIN_TICKS);
         }
 
         ControlFlow::Continue
     });
 
     let runner_clone = runner.clone();
-    stop_button.connect_clicked(move |_| {
-        runner_clone.borrow_mut().kill();
+    let status_label_clone = status_label.clone();
+    stop_button.connect_clicked(move |button| {
+        if runner_clone.borrow_mut().stop() {
+            status_label_clone.set_text("Force stopping...");
+            button.set_sensitive(false);
+        } else {
+            status_label_clone
+                .set_text("Stopping... Press Force Stop if the command does not end.");
+            button.set_label("Force Stop");
+        }
     });
 
     let runner_clone = runner.clone();
@@ -931,45 +992,49 @@ fn open_command_window(app: &gtk::Application, commands: Vec<Rc<ListNode>>) {
     let window_clone = window.clone();
     close_button.connect_clicked(move |_| window_clone.close());
 
-    let input_entry_clone = input_entry.clone();
-    let output_view_clone = output_view.clone();
-    let stop_button_clone = stop_button.clone();
-    let save_button_clone = save_button.clone();
-    let close_button_clone = close_button.clone();
-    let key_controller = gtk::EventControllerKey::new();
-    key_controller.connect_key_pressed(move |_, key, _, modifiers| {
-        let ctrl = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
-        let key_char = key.to_unicode().map(|c| c.to_ascii_lowercase());
-
-        if ctrl && key_char == Some('s') {
-            save_button_clone.emit_clicked();
-            return Propagation::Stop;
-        }
-        if ctrl && key_char == Some('w') {
-            close_button_clone.emit_clicked();
-            return Propagation::Stop;
-        }
-        if ctrl && key_char == Some('k') {
-            stop_button_clone.emit_clicked();
-            return Propagation::Stop;
-        }
-        if ctrl && key_char == Some('i') {
-            input_entry_clone.grab_focus();
-            return Propagation::Stop;
-        }
-        if ctrl && key_char == Some('o') {
-            output_view_clone.grab_focus();
-            return Propagation::Stop;
-        }
-        Propagation::Proceed
-    });
-    window.add_controller(key_controller);
+    // Ctrl+Shift shortcuts work everywhere, even while the terminal has focus. They run in
+    // the capture phase so the terminal never sees them. Plain Ctrl shortcuts still work
+    // outside the terminal; inside it, keys like Ctrl+S and Ctrl+W belong to the command.
+    for (phase, needs_shift) in [
+        (gtk::PropagationPhase::Capture, true),
+        (gtk::PropagationPhase::Bubble, false),
+    ] {
+        let input_entry_clone = input_entry.clone();
+        let terminal_clone = terminal.clone();
+        let stop_button_clone = stop_button.clone();
+        let save_button_clone = save_button.clone();
+        let close_button_clone = close_button.clone();
+        let key_controller = gtk::EventControllerKey::new();
+        key_controller.set_propagation_phase(phase);
+        key_controller.connect_key_pressed(move |_, key, _, modifiers| {
+            let ctrl = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+            let shift = modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+            if !ctrl || shift != needs_shift {
+                return Propagation::Proceed;
+            }
+            match key.to_unicode().map(|c| c.to_ascii_lowercase()) {
+                Some('s') => save_button_clone.emit_clicked(),
+                Some('w') => close_button_clone.emit_clicked(),
+                Some('k') => stop_button_clone.emit_clicked(),
+                Some('i') => {
+                    input_entry_clone.grab_focus();
+                }
+                Some('o') => {
+                    terminal_clone.grab_focus();
+                }
+                _ => return Propagation::Proceed,
+            }
+            Propagation::Stop
+        });
+        window.add_controller(key_controller);
+    }
 
     window.show();
+    terminal.grab_focus();
 }
 
 impl CommandRunner {
-    fn spawn(commands: &[Rc<ListNode>]) -> Self {
+    fn spawn(commands: &[Rc<ListNode>]) -> Result<Self, Box<dyn std::error::Error>> {
         let pty_system = NativePtySystem::default();
         let mut cmd: CommandBuilder = CommandBuilder::new("sh");
         cmd.arg("-c");
@@ -979,86 +1044,59 @@ impl CommandRunner {
         cmd.env("FORCE_COLOR", "1");
         cmd.env("NO_COLOR", "");
 
-        let mut script = String::new();
-        for node in commands {
-            match &node.command {
-                Command::Raw(prompt) => {
-                    script.push_str(prompt);
-                    script.push('\n');
-                }
-                Command::LocalFile {
-                    executable,
-                    args,
-                    file,
-                } => {
-                    if let Some(parent) = file.parent() {
-                        script.push_str(&format!("cd {}\n", parent.display()));
-                    }
-                    script.push_str(executable);
-                    for arg in args {
-                        script.push(' ');
-                        script.push_str(arg);
-                    }
-                    script.push('\n');
-                }
-                Command::None => {}
-            }
-        }
+        let command_refs: Vec<&Command> = commands.iter().map(|node| &node.command).collect();
+        cmd.arg(linutil_core::batch_script(&command_refs));
 
-        cmd.arg(script);
+        let size = PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        let pair = pty_system.openpty(size)?;
 
-        let pair = pty_system
-            .openpty(PtySize {
-                rows: 24,
-                cols: 80,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .unwrap();
-
-        let mut child = pair.slave.spawn_command(cmd).unwrap();
-        let child_killer = child.clone_killer();
-        let output = Arc::new(Mutex::new(String::new()));
+        // portable-pty starts the child in a new session, so its PID is also the ID of the
+        // process group holding everything the command starts.
+        let mut child = pair.slave.spawn_command(cmd)?;
+        let pid = child.process_id().and_then(|pid| i32::try_from(pid).ok());
+        let output = Arc::new(Mutex::new(Vec::new()));
         let output_clone = output.clone();
-        let finished = Arc::new(Mutex::new(None));
-        let finished_clone = finished.clone();
+        let exit_code = Arc::new(Mutex::new(None));
+        let exit_code_clone = exit_code.clone();
 
-        let mut reader = pair.master.try_clone_reader().unwrap();
+        let mut reader = pair.master.try_clone_reader()?;
         thread::spawn(move || {
             let mut buf = [0u8; 8192];
             loop {
                 match reader.read(&mut buf) {
-                    Ok(0) => break,
+                    Ok(0) | Err(_) => break,
                     Ok(size) => {
-                        let chunk = String::from_utf8_lossy(&buf[..size]).to_string();
-                        let chunk = strip_ansi(&chunk);
-                        if !chunk.is_empty() {
-                            if let Ok(mut output) = output_clone.lock() {
-                                output.push_str(&chunk);
-                            }
+                        if let Ok(mut output) = output_clone.lock() {
+                            output.extend_from_slice(&buf[..size]);
                         }
                     }
-                    Err(_) => break,
                 }
             }
         });
 
         thread::spawn(move || {
-            let status = child.wait().unwrap();
-            if let Ok(mut finished) = finished_clone.lock() {
-                *finished = Some(status.success());
+            let code = child.wait().map(|status| status.exit_code()).unwrap_or(1);
+            if let Ok(mut exit_code) = exit_code_clone.lock() {
+                *exit_code = Some(code);
             }
         });
 
-        let writer = pair.master.take_writer().unwrap();
+        let writer = pair.master.take_writer()?;
 
-        Self {
+        Ok(Self {
             output,
             writer: Arc::new(Mutex::new(writer)),
-            child_killer: Arc::new(Mutex::new(Some(child_killer))),
-            finished,
-            _pty_master: pair.master,
-        }
+            pid,
+            stop_requests: 0,
+            exit_code,
+            pty_master: pair.master,
+            pty_size: (size.cols, size.rows),
+        })
     }
 
     fn send_input(&self, input: &str) {
@@ -1068,52 +1106,132 @@ impl CommandRunner {
         }
     }
 
-    fn kill(&mut self) {
-        if let Ok(mut killer) = self.child_killer.lock() {
-            if let Some(mut killer) = killer.take() {
-                let _ = killer.kill();
+    /// Match the PTY to the terminal widget, so programs wrap and redraw at the right width.
+    fn resize(&mut self, cols: i64, rows: i64) {
+        let (Ok(cols), Ok(rows)) = (u16::try_from(cols), u16::try_from(rows)) else {
+            return;
+        };
+        if cols == 0 || rows == 0 || (cols, rows) == self.pty_size {
+            return;
+        }
+        let size = PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        if self.pty_master.resize(size).is_ok() {
+            self.pty_size = (cols, rows);
+        }
+    }
+
+    /// Signal the command's whole process group: SIGTERM first, SIGKILL on a second request.
+    /// Returns true when this request was the forced one.
+    fn stop(&mut self) -> bool {
+        self.stop_requests = self.stop_requests.saturating_add(1);
+        let force = self.stop_requests > 1;
+        let signal = if force {
+            Signal::SIGKILL
+        } else {
+            Signal::SIGTERM
+        };
+        if let Some(pid) = self.pid {
+            let pid = Pid::from_raw(pid);
+            // EPERM means part of the group runs as another user, such as a command
+            // started through sudo. Signal our own shell too; sudo relays SIGTERM to its
+            // command.
+            if killpg(pid, signal).is_err() {
+                let _ = kill(pid, signal);
             }
         }
+        force
+    }
+
+    fn stop_requested(&self) -> bool {
+        self.stop_requests > 0
     }
 
     fn save_log(&self) -> Result<String, std::io::Error> {
-        let mut log_path = std::env::temp_dir();
         let date_format = format_description!("[year]-[month]-[day]-[hour]-[minute]-[second]");
-        log_path.push(format!(
-            "linutil_log_{}.log",
-            OffsetDateTime::now_local()
-                .unwrap_or(OffsetDateTime::now_utc())
-                .format(&date_format)
-                .unwrap()
-        ));
+        let stamp = OffsetDateTime::now_local()
+            .unwrap_or(OffsetDateTime::now_utc())
+            .format(&date_format)
+            .unwrap_or_default();
+        let text = {
+            let output = self.output.lock().unwrap();
+            clean_log(&String::from_utf8_lossy(&output))
+        };
 
-        let output = self.output.lock().unwrap();
-        std::fs::write(&log_path, output.as_str())?;
-        Ok(log_path.to_string_lossy().into_owned())
+        // Create a new private file: never follow or overwrite something already at the path.
+        let mut last_error = None;
+        for attempt in 0..10 {
+            let suffix = if attempt == 0 {
+                String::new()
+            } else {
+                format!("-{attempt}")
+            };
+            let path = std::env::temp_dir().join(format!("linutil_log_{stamp}{suffix}.log"));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+            {
+                Ok(mut file) => {
+                    file.write_all(text.as_bytes())?;
+                    return Ok(path.to_string_lossy().into_owned());
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    last_error = Some(err);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        Err(last_error.unwrap_or_else(|| std::io::Error::other("could not create a log file")))
     }
 
-    fn read_output_since(&self, offset: &mut usize) -> String {
+    fn read_output_since(&self, offset: &mut usize) -> Vec<u8> {
         let output = self.output.lock().unwrap();
         if *offset >= output.len() {
-            return String::new();
+            return Vec::new();
         }
-        let chunk = output[*offset..].to_string();
+        let chunk = output[*offset..].to_vec();
         *offset = output.len();
         chunk
     }
 
-    fn finished(&self) -> Option<bool> {
-        let finished = self.finished.lock().unwrap();
-        *finished
+    fn exit_code(&self) -> Option<u32> {
+        *self.exit_code.lock().unwrap()
     }
 }
 
+/// Turn raw terminal output into plain text for a log file: drop escape sequences and keep
+/// only the final state of lines that were redrawn with carriage returns (progress bars).
+fn clean_log(input: &str) -> String {
+    let stripped = strip_ansi(input);
+    let mut result = String::with_capacity(stripped.len());
+    for line in stripped.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let line = line.rsplit('\r').next().unwrap_or(line);
+        result.push_str(line);
+        result.push('\n');
+    }
+    result.truncate(result.trim_end_matches('\n').len());
+    result.push('\n');
+    result
+}
+
+/// Remove CSI (`ESC [ ... final`) and OSC (`ESC ] ... BEL` or `ESC ] ... ESC \`) sequences.
 fn strip_ansi(input: &str) -> String {
-    let mut result = String::new();
+    let mut result = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {
-        if ch == '\u{1b}' {
-            if chars.peek() == Some(&'[') {
+        if ch != '\u{1b}' {
+            result.push(ch);
+            continue;
+        }
+        match chars.peek() {
+            Some('[') => {
                 chars.next();
                 for next in chars.by_ref() {
                     if ('@'..='~').contains(&next) {
@@ -1121,9 +1239,24 @@ fn strip_ansi(input: &str) -> String {
                     }
                 }
             }
-            continue;
+            Some(']') => {
+                chars.next();
+                while let Some(next) = chars.next() {
+                    if next == '\u{7}' {
+                        break;
+                    }
+                    if next == '\u{1b}' && chars.peek() == Some(&'\\') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            // Two-character sequences such as `ESC (B` or `ESC =`.
+            Some(_) => {
+                chars.next();
+            }
+            None => {}
         }
-        result.push(ch);
     }
     result
 }
@@ -1131,5 +1264,74 @@ fn strip_ansi(input: &str) -> String {
 fn clear_list_box(list_box: &gtk::ListBox) {
     while let Some(child) = list_box.first_child() {
         list_box.remove(&child);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_log_strips_escapes_and_keeps_redrawn_lines_final() {
+        let raw = "\u{1b}[1;32mok\u{1b}[0m\r\n\u{1b}]0;title\u{7}10%\r50%\r100%\r\ndone\r\n";
+        assert_eq!(clean_log(raw), "ok\n100%\ndone\n");
+    }
+
+    fn wait_for(mut condition: impl FnMut() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if condition() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    fn output_text(runner: &CommandRunner) -> String {
+        String::from_utf8_lossy(&runner.output.lock().unwrap()).into_owned()
+    }
+
+    #[test]
+    fn stop_ends_background_work_too() {
+        let node = Rc::new(ListNode {
+            name: "test".to_string(),
+            description: String::new(),
+            command: Command::Raw("sleep 60 & echo \"bg=$!\"; wait".to_string()),
+            task_list: String::new(),
+            multi_select: false,
+        });
+        let mut runner = CommandRunner::spawn(&[node]).unwrap();
+        assert!(wait_for(|| output_text(&runner).contains("bg=")));
+        let text = output_text(&runner);
+        let bg_pid: i32 = text
+            .split("bg=")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|pid| pid.parse().ok())
+            .unwrap();
+
+        assert!(!runner.stop());
+        assert!(wait_for(|| runner.exit_code().is_some()));
+        assert!(runner.stop_requested());
+        // The background sleep was in the same process group, so it is gone as well.
+        assert!(wait_for(|| kill(Pid::from_raw(bg_pid), None).is_err()));
+    }
+
+    #[test]
+    fn batch_failure_is_reported_in_exit_code() {
+        let nodes = ["exit 4", "echo after"].map(|cmd| {
+            Rc::new(ListNode {
+                name: cmd.to_string(),
+                description: String::new(),
+                command: Command::Raw(cmd.to_string()),
+                task_list: String::new(),
+                multi_select: false,
+            })
+        });
+        let runner = CommandRunner::spawn(&nodes).unwrap();
+        assert!(wait_for(|| runner.exit_code().is_some()));
+        assert_eq!(runner.exit_code(), Some(4));
+        assert!(wait_for(|| output_text(&runner).contains("after")));
     }
 }

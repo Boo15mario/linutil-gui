@@ -9,6 +9,7 @@
 - Shell entrypoints live in `start.sh` and `startdev.sh`.
 
 ## Build, Test, and Development Commands
+- System libraries needed to build: GTK 4 and VTE for GTK 4 (Arch: `gtk4 vte4`; Debian/Ubuntu: `libgtk-4-dev libvte-2.91-gtk4-dev`).
 - `cargo build` compiles the workspace (default members: `tui`, `core`).
 - `cargo run` builds and runs the GTK app from `tui/`.
 - `cargo test` runs Rust tests (currently minimal in this repo).
