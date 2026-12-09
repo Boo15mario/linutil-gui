@@ -55,7 +55,7 @@ pub fn get_tabs(validate: bool) -> TabList {
             if validate {
                 filter_entries(&mut tab_data.data);
             }
-            if tab_data.name == "System Setup" {
+            if validate && tab_data.name == "System Setup" {
                 annotate_desktop_env_entries(&mut tab_data.data, &desktop_hint);
             }
             (tab_data, directory)
