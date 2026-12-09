@@ -6,110 +6,63 @@ on:
 
 jobs:
   issueCommands:
-    # Skip this job if the comment was created/edited on a PR
-    if: ${{ !github.event.issue.pull_request }}
+    # Skip this job if the comment was created/edited on a PR, and only act on
+    # comments from allowed maintainers.
+    if: >-
+      ${{ !github.event.issue.pull_request &&
+          contains(fromJSON('["ChrisTitusTech","afonsofrancof","Marterich","MyDrift-user","Real-MullaC","koibtw","lj3954","jeevithakannan2"]'),
+                   github.event.comment.user.login) }}
     runs-on: ubuntu-latest
     permissions:
       issues: write
       pull-requests: none
       contents: read
 
+    # Untrusted input is only ever passed through environment variables, never
+    # interpolated into the scripts with ${{ }}.
+    env:
+      COMMENT_BODY: ${{ github.event.comment.body }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+
     steps:
-      - run: echo "command=false" >> $GITHUB_ENV
-
-      - name: Check for /label command
-        id: check_label_command
-        run: |
-            if [[ "${{ contains(github.event.comment.body, '/label') }}" == "true" ]]; then
-              echo "command=true" >> $GITHUB_ENV
-              LABEL_NAME=$(echo "${{ github.event.comment.body }}" | awk -F"/label" '/\/label/ {gsub(/^[ \t]+|[ \t]+$/, "", $2); print $2}')
-              echo "label_command=true" >> $GITHUB_ENV
-              echo "label_name=${LABEL_NAME}" >> $GITHUB_ENV
-            else
-              echo "label_command=false" >> $GITHUB_ENV
-            fi
-      
-      - name: Check for /unlabel command
-        id: check_unlabel_command
-        run: |
-            if [[ "${{ contains(github.event.comment.body, '/unlabel') }}" == "true" ]]; then
-              echo "command=true" >> $GITHUB_ENV
-              UNLABEL_NAME=$(echo "${{ github.event.comment.body }}" | awk -F"/unlabel" '/\/unlabel/ {gsub(/^[ \t]+|[ \t]+$/, "", $2); print $2}')
-              echo "unlabel_command=true" >> $GITHUB_ENV
-              echo "unlabel_name=${UNLABEL_NAME}" >> $GITHUB_ENV
-            else
-              echo "unlabel_command=false" >> $GITHUB_ENV
-            fi
-
-      - name: Check for /close command
-        id: check_close_command
-        run: |
-          if [[ "${{ contains(github.event.comment.body, '/close') }}" == "true" ]]; then
-            echo "command=true" >> $GITHUB_ENV
-            echo "close_command=true" >> $GITHUB_ENV
-            echo "reopen_command=false" >> $GITHUB_ENV
-          else
-            echo "close_command=false" >> $GITHUB_ENV
-          fi
-
-      - name: Check for /open or /reopen command
-        id: check_reopen_command
-        run: |
-          if [[ "${{ contains(github.event.comment.body, '/open') }}" == "true" ]] || [[ "${{ contains(github.event.comment.body, '/reopen') }}" == "true" ]]; then
-            echo "command=true" >> $GITHUB_ENV
-            echo "reopen_command=true" >> $GITHUB_ENV
-            echo "close_command=false" >> $GITHUB_ENV
-          else
-            echo "reopen_command=false" >> $GITHUB_ENV
-          fi
-
-      - name: Check if the user is allowed
-        id: check_user
-        if: env.command == 'true'
-        run: |
-          ALLOWED_USERS=("ChrisTitusTech" "afonsofrancof" "Marterich" "MyDrift-user" "Real-MullaC" "koibtw" "lj3954" "jeevithakannan2")
-          if [[ " ${ALLOWED_USERS[@]} " =~ " ${{ github.event.comment.user.login }} " ]]; then
-            echo "user=true" >> $GITHUB_ENV
-          else
-            exit 0
-          fi
-
       - name: Close issue
-        if: env.close_command == 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        if: contains(github.event.comment.body, '/close')
         run: |
           echo Closing the issue...
-          if [[ "${{ contains(github.event.comment.body, 'not planned') }}" == "true" ]]; then
-            gh issue close $ISSUE_NUMBER --repo ${{ github.repository }} --reason 'not planned'
+          if [[ "$COMMENT_BODY" == *"not planned"* ]]; then
+            gh issue close "$ISSUE_NUMBER" --reason 'not planned'
           else
-            gh issue close $ISSUE_NUMBER --repo ${{ github.repository }}
+            gh issue close "$ISSUE_NUMBER"
           fi
-      
+
       - name: Reopen issue
-        if: env.reopen_command == 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        if: >-
+          !contains(github.event.comment.body, '/close') &&
+          (contains(github.event.comment.body, '/open') || contains(github.event.comment.body, '/reopen'))
         run: |
           echo Reopening the issue...
-          gh issue reopen $ISSUE_NUMBER --repo ${{ github.repository }}
+          gh issue reopen "$ISSUE_NUMBER"
 
       - name: Label issue
-        if: env.label_command == 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        if: contains(github.event.comment.body, '/label')
         run: |
-          echo Labeling the issue...
-          gh issue edit $ISSUE_NUMBER --repo ${{ github.repository }} --add-label "${{ env.label_name }}"
-      
+          LABEL_NAME=$(printf '%s\n' "$COMMENT_BODY" | awk -F'/label' '/\/label/ {gsub(/^[ \t]+|[ \t\r]+$/, "", $2); print $2; exit}')
+          if [[ -z "$LABEL_NAME" ]]; then
+            echo "No label name given."
+            exit 0
+          fi
+          echo "Labeling the issue with: $LABEL_NAME"
+          gh issue edit "$ISSUE_NUMBER" --add-label "$LABEL_NAME"
+
       - name: Remove labels
-        if: env.unlabel_command == 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        if: contains(github.event.comment.body, '/unlabel')
         run: |
-          echo Unlabeling the issue...
-          gh issue edit $ISSUE_NUMBER --repo ${{ github.repository }} --remove-label "${{ env.unlabel_name }}"
+          UNLABEL_NAME=$(printf '%s\n' "$COMMENT_BODY" | awk -F'/unlabel' '/\/unlabel/ {gsub(/^[ \t]+|[ \t\r]+$/, "", $2); print $2; exit}')
+          if [[ -z "$UNLABEL_NAME" ]]; then
+            echo "No label name given."
+            exit 0
+          fi
+          echo "Removing label: $UNLABEL_NAME"
+          gh issue edit "$ISSUE_NUMBER" --remove-label "$UNLABEL_NAME"
