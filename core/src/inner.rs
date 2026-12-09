@@ -287,7 +287,12 @@ fn create_directory(
 }
 
 fn get_shebang(script_path: &Path, validate: bool) -> Option<(String, Vec<String>)> {
-    let default_executable = || Some(("/bin/sh".into(), vec!["-e".into()]));
+    let default_executable = || {
+        Some((
+            "/bin/sh".into(),
+            vec!["-e".into(), script_path.to_string_lossy().to_string()],
+        ))
+    };
 
     let script = File::open(script_path).expect("Failed to open script file");
     let mut reader = BufReader::new(script);
@@ -472,7 +477,13 @@ mod tests {
         let result_no_shebang = get_shebang(&script_no_shebang_path, true);
         assert_eq!(
             result_no_shebang,
-            Some(("/bin/sh".to_string(), vec!["-e".to_string(),]))
+            Some((
+                "/bin/sh".to_string(),
+                vec![
+                    "-e".to_string(),
+                    script_no_shebang_path.to_string_lossy().to_string()
+                ]
+            ))
         );
 
         let script_invalid_shebang_path = temp_dir.path().join("invalid_shebang.sh");
