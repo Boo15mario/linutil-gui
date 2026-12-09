@@ -147,6 +147,12 @@ fn build_ui(app: &gtk::Application, args: Rc<Args>) {
     top_bar.append(&multi_select_toggle);
     top_bar.append(&search_entry);
     top_bar.append(&run_button);
+    let help_button = gtk::Button::with_label("Help");
+    help_button.update_property(&[
+        gtk::accessible::Property::Label("Help"),
+        gtk::accessible::Property::Description("Show help and keyboard shortcuts. Shortcut: F1."),
+    ]);
+    top_bar.append(&help_button);
 
     let content_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     content_box.set_hexpand(true);
@@ -369,12 +375,22 @@ fn build_ui(app: &gtk::Application, args: Rc<Args>) {
     let tab_list_clone = tab_list.clone();
     let run_button_clone = run_button.clone();
     let back_button_clone = back_button.clone();
+    let help_button_clone = help_button.clone();
+    let window_for_keys = window.clone();
     let key_controller = gtk::EventControllerKey::new();
     key_controller.connect_key_pressed(move |_, key, _, modifiers| {
         let ctrl = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
         let alt = modifiers.contains(gtk::gdk::ModifierType::ALT_MASK);
         let key_char = key.to_unicode().map(|c| c.to_ascii_lowercase());
 
+        if key == gtk::gdk::Key::F1 {
+            help_button_clone.emit_clicked();
+            return Propagation::Stop;
+        }
+        if ctrl && key == gtk::gdk::Key::question {
+            show_shortcuts_dialog(window_for_keys.upcast_ref());
+            return Propagation::Stop;
+        }
         if ctrl && key_char == Some('f') {
             search_entry_clone.grab_focus();
             search_entry_clone.select_region(0, -1);
@@ -404,6 +420,9 @@ fn build_ui(app: &gtk::Application, args: Rc<Args>) {
         Propagation::Proceed
     });
     window.add_controller(key_controller);
+
+    let window_clone = window.clone();
+    help_button.connect_clicked(move |_| show_help_dialog(window_clone.upcast_ref()));
 
     let state_clone = state.clone();
     let window_clone = window.clone();
@@ -772,48 +791,180 @@ fn build_confirmation_dialog(
 }
 
 fn show_info_dialog(parent: &gtk::Window, title: &str, message: &str) {
+    let (dialog, buttons) = build_text_dialog(parent, title, message, 420, 180);
+    dialog.set_accessible_role(gtk::AccessibleRole::AlertDialog);
+    add_close_button(&dialog, &buttons);
+    dialog.show();
+}
+
+const HELP_TEXT: &str = "\
+Linutil is a toolbox of setup and maintenance scripts for Linux.
+
+BROWSING
+- The tab list on the left holds the categories. Pick one to see its commands.
+- In the command list, folders open into more commands. Choose \"..\" or press Back to go up.
+- Type in the search box to filter commands by name across the whole tab.
+- The panel below the list describes the selected command.
+
+RUNNING COMMANDS
+- Activate a command, or select it and press Run. You are asked to confirm first.
+- Turn on Multi-select to choose several commands and run them in order. Commands that
+  cannot be combined are skipped and listed.
+- If one command fails, the rest still run, and the result reports the failure.
+
+THE COMMAND WINDOW
+- Output appears in a terminal. Type into it to answer prompts, including sudo passwords.
+  The input box below it sends a whole line at once, if you prefer.
+- Stop asks the command and everything it started to end. If it does not, press
+  Force Stop to end it immediately.
+- Save Log writes the output as plain text to a private file in your temporary folder.
+
+SAFETY
+- Many scripts change your system and ask for administrator rights. Read the description
+  before running a command.
+- Running Linutil itself as root shows a warning.
+
+COMMAND-LINE OPTIONS
+  -c, --config <FILE>        Load a config file (auto_execute, skip_confirmation)
+  -t, --theme <THEME>        default or compatible
+  -y, --skip-confirmation    Run without asking first
+  -u, --override-validation  Show commands not meant for this system (unsafe)
+  -r, --bypass-root          Skip the root user warning
+
+Press \"Keyboard Shortcuts\" below for the list of keys.";
+
+const SHORTCUTS_TEXT: &str = "\
+MAIN WINDOW
+  F1                  Help
+  Ctrl+?              Keyboard shortcuts
+  Ctrl+F              Search commands
+  Ctrl+L              Go to the command list
+  Ctrl+T              Go to the tab list
+  Ctrl+R              Run the selected command(s)
+  Enter               Open a folder, or run a command
+  Alt+Left            Back to the previous folder
+  Escape              Clear the search
+  Up / Down           Move through a list
+  Tab / Shift+Tab     Move between areas
+
+MULTI-SELECT (when turned on)
+  Ctrl+Space          Select or deselect the focused command
+  Shift+Up / Down     Extend the selection
+
+COMMAND WINDOW
+  Ctrl+Shift+K        Stop (press again to force)
+  Ctrl+Shift+S        Save log
+  Ctrl+Shift+W        Close the window
+  Ctrl+Shift+I        Go to the input box
+  Ctrl+Shift+O        Go to the terminal
+  Ctrl+C              Interrupt the command (in the terminal)
+  Ctrl+K/S/W/I/O also work when focus is outside the terminal.
+  Inside the terminal those keys go to the running program.
+
+DIALOGS
+  Escape              Close
+  Tab                 Move between text and buttons
+  Up / Down           Read the text line by line";
+
+fn show_help_dialog(parent: &gtk::Window) {
+    let (dialog, buttons) = build_text_dialog(parent, "Help", HELP_TEXT, 720, 560);
+    let shortcuts = gtk::Button::with_label("Keyboard Shortcuts");
+    shortcuts.update_property(&[
+        gtk::accessible::Property::Label("Keyboard shortcuts"),
+        gtk::accessible::Property::Description("Show the list of keyboard shortcuts."),
+    ]);
+    let dialog_clone = dialog.clone();
+    shortcuts.connect_clicked(move |_| show_shortcuts_dialog(dialog_clone.upcast_ref()));
+    buttons.append(&shortcuts);
+    add_close_button(&dialog, &buttons);
+    dialog.show();
+}
+
+fn show_shortcuts_dialog(parent: &gtk::Window) {
+    let (dialog, buttons) =
+        build_text_dialog(parent, "Keyboard Shortcuts", SHORTCUTS_TEXT, 620, 560);
+    add_close_button(&dialog, &buttons);
+    dialog.show();
+}
+
+/// A modal dialog whose body is a read-only, focusable text box, so keyboard and screen
+/// reader users can move through it line by line. Returns the dialog and its button row.
+fn build_text_dialog(
+    parent: &gtk::Window,
+    title: &str,
+    text: &str,
+    width: i32,
+    height: i32,
+) -> (gtk::Window, gtk::Box) {
     let dialog = gtk::Window::builder()
         .title(title)
         .transient_for(parent)
         .modal(true)
-        .default_width(420)
-        .default_height(180)
+        .default_width(width)
+        .default_height(height)
         .build();
-    dialog.set_accessible_role(gtk::AccessibleRole::AlertDialog);
-    dialog.update_property(&[
-        gtk::accessible::Property::Label(title),
-        gtk::accessible::Property::Description(message),
-    ]);
+    dialog.set_accessible_role(gtk::AccessibleRole::Dialog);
+    dialog.update_property(&[gtk::accessible::Property::Label(title)]);
 
     let box_root = gtk::Box::new(gtk::Orientation::Vertical, 12);
     box_root.set_margin_top(12);
     box_root.set_margin_bottom(12);
     box_root.set_margin_start(12);
     box_root.set_margin_end(12);
-    let label = gtk::TextView::new();
-    label.set_editable(false);
-    label.set_cursor_visible(false);
-    label.set_wrap_mode(gtk::WrapMode::WordChar);
-    label.set_focusable(true);
-    label.set_accessible_role(gtk::AccessibleRole::TextBox);
-    label.buffer().set_text(message);
-    label.update_property(&[
+
+    let text_view = gtk::TextView::new();
+    text_view.set_editable(false);
+    // A visible caret lets arrow keys move through the text, which screen readers follow.
+    text_view.set_cursor_visible(true);
+    text_view.set_monospace(true);
+    text_view.set_wrap_mode(gtk::WrapMode::WordChar);
+    text_view.set_focusable(true);
+    text_view.set_accessible_role(gtk::AccessibleRole::TextBox);
+    text_view.buffer().set_text(text);
+    text_view.update_property(&[
         gtk::accessible::Property::Label(title),
-        gtk::accessible::Property::Description(message),
         gtk::accessible::Property::ReadOnly(true),
+        gtk::accessible::Property::MultiLine(true),
     ]);
-    dialog.update_relation(&[
-        gtk::accessible::Relation::LabelledBy(&[label.upcast_ref()]),
-        gtk::accessible::Relation::DescribedBy(&[label.upcast_ref()]),
-    ]);
-    let close = gtk::Button::with_label("Close");
-    close.set_halign(gtk::Align::End);
-    box_root.append(&label);
-    box_root.append(&close);
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_vexpand(true);
+    scroll.set_child(Some(&text_view));
+    dialog.update_relation(&[gtk::accessible::Relation::DescribedBy(&[
+        text_view.upcast_ref()
+    ])]);
+
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    box_root.append(&scroll);
+    box_root.append(&buttons);
     dialog.set_child(Some(&box_root));
+
+    let key_controller = gtk::EventControllerKey::new();
+    let dialog_clone = dialog.clone();
+    key_controller.connect_key_pressed(move |_, key, _, _| {
+        if key == gtk::gdk::Key::Escape {
+            dialog_clone.close();
+            return Propagation::Stop;
+        }
+        Propagation::Proceed
+    });
+    dialog.add_controller(key_controller);
+
+    let text_view_clone = text_view.clone();
+    dialog.connect_show(move |_| {
+        text_view_clone.grab_focus();
+    });
+
+    (dialog, buttons)
+}
+
+fn add_close_button(dialog: &gtk::Window, buttons: &gtk::Box) {
+    let close = gtk::Button::with_label("Close");
+    close.update_property(&[gtk::accessible::Property::Label("Close")]);
     let dialog_clone = dialog.clone();
     close.connect_clicked(move |_| dialog_clone.close());
-    dialog.show();
+    buttons.append(&close);
 }
 
 /// How often the command window pulls new output into the terminal.
@@ -1290,6 +1441,82 @@ mod tests {
 
     fn output_text(runner: &CommandRunner) -> String {
         String::from_utf8_lossy(&runner.output.lock().unwrap()).into_owned()
+    }
+
+    fn find_text_view(widget: &gtk::Widget) -> Option<gtk::TextView> {
+        if let Some(view) = widget.downcast_ref::<gtk::TextView>() {
+            return Some(view.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            if let Some(view) = find_text_view(&current) {
+                return Some(view);
+            }
+            child = current.next_sibling();
+        }
+        None
+    }
+
+    fn find_button(widget: &gtk::Widget, label: &str) -> Option<gtk::Button> {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+            if button.label().as_deref() == Some(label) {
+                return Some(button.clone());
+            }
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            if let Some(button) = find_button(&current, label) {
+                return Some(button);
+            }
+            child = current.next_sibling();
+        }
+        None
+    }
+
+    fn open_window_titled(title: &str) -> Option<gtk::Window> {
+        gtk::Window::list_toplevels()
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Window>().ok())
+            .find(|w| w.title().as_deref() == Some(title) && w.is_visible())
+    }
+
+    /// Needs a display, so it is skipped in CI.
+    #[test]
+    fn help_dialog_opens_shortcuts_and_both_are_read_only() {
+        if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
+            eprintln!("skipped: no display");
+            return;
+        }
+        gtk::init().unwrap();
+        let parent = gtk::Window::new();
+        show_help_dialog(&parent);
+
+        let help = open_window_titled("Help").expect("help dialog is open");
+        let help_text = find_text_view(help.upcast_ref()).unwrap();
+        assert!(!help_text.is_editable());
+        assert!(help_text
+            .buffer()
+            .text(
+                &help_text.buffer().start_iter(),
+                &help_text.buffer().end_iter(),
+                false
+            )
+            .contains("RUNNING COMMANDS"));
+
+        find_button(help.upcast_ref(), "Keyboard Shortcuts")
+            .expect("help has a shortcuts button")
+            .emit_clicked();
+        let shortcuts = open_window_titled("Keyboard Shortcuts").expect("shortcuts dialog is open");
+        assert_eq!(shortcuts.transient_for().as_ref(), Some(&help));
+        let shortcuts_text = find_text_view(shortcuts.upcast_ref()).unwrap();
+        assert!(!shortcuts_text.is_editable());
+        let buffer = shortcuts_text.buffer();
+        assert!(buffer
+            .text(&buffer.start_iter(), &buffer.end_iter(), false)
+            .contains("Ctrl+Shift+K"));
+
+        shortcuts.close();
+        help.close();
     }
 
     #[test]
