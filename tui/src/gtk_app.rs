@@ -515,7 +515,7 @@ fn build_ui(app: &gtk::Application, args: Rc<Args>) {
         }
     });
 
-    window.show();
+    window.present();
 }
 
 fn window_title() -> String {
@@ -786,7 +786,7 @@ fn build_confirmation_dialog(
     ]);
     dialog.set_default_widget(Some(&run));
     gtk::prelude::GtkWindowExt::set_focus(&dialog, Some(&label));
-    dialog.show();
+    dialog.present();
     (dialog, run, cancel)
 }
 
@@ -794,7 +794,7 @@ fn show_info_dialog(parent: &gtk::Window, title: &str, message: &str) {
     let (dialog, buttons) = build_text_dialog(parent, title, message, 420, 180);
     dialog.set_accessible_role(gtk::AccessibleRole::AlertDialog);
     add_close_button(&dialog, &buttons);
-    dialog.show();
+    dialog.present();
 }
 
 const HELP_TEXT: &str = "\
@@ -877,14 +877,14 @@ fn show_help_dialog(parent: &gtk::Window) {
     shortcuts.connect_clicked(move |_| show_shortcuts_dialog(dialog_clone.upcast_ref()));
     buttons.append(&shortcuts);
     add_close_button(&dialog, &buttons);
-    dialog.show();
+    dialog.present();
 }
 
 fn show_shortcuts_dialog(parent: &gtk::Window) {
     let (dialog, buttons) =
         build_text_dialog(parent, "Keyboard Shortcuts", SHORTCUTS_TEXT, 620, 560);
     add_close_button(&dialog, &buttons);
-    dialog.show();
+    dialog.present();
 }
 
 /// A modal dialog whose body is a read-only, focusable text box, so keyboard and screen
@@ -1054,7 +1054,7 @@ fn open_command_window(app: &gtk::Application, commands: Vec<Rc<ListNode>>) {
             terminal.set_input_enabled(false);
             let window_clone = window.clone();
             close_button.connect_clicked(move |_| window_clone.close());
-            window.show();
+            window.present();
             return;
         }
     };
@@ -1180,7 +1180,7 @@ fn open_command_window(app: &gtk::Application, commands: Vec<Rc<ListNode>>) {
         window.add_controller(key_controller);
     }
 
-    window.show();
+    window.present();
     terminal.grab_focus();
 }
 
